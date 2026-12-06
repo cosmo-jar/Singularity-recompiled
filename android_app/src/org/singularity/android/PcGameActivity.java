@@ -183,6 +183,18 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
+    private boolean isLowRamDevice() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am == null) return false;
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return mi.totalMem > 0 && mi.totalMem <= (6L << 30) + (512L << 20);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private void startGame() {
         if (started) return;
         SharedPreferences prefs = getSharedPreferences("singularity", MODE_PRIVATE);
@@ -208,15 +220,28 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 dxvkCache.mkdirs();
                 File mesaCache = new File(getFilesDir(), "mesa_shader_cache");
                 mesaCache.mkdirs();
+                boolean lowRam = isLowRamDevice();
+                int compilerThreads = lowRam ? 2 : 4;
+                String dxvkBase =
+                    "dxvk.tilerMode=True;" +
+                    "d3d9.useFP16=True;" +
+                    "dxvk.numCompilerThreads=" + compilerThreads + ";" +
+                    "d3d9.maxFrameLatency=2;" +
+                    "d3d9.deferSurfaceCreation=True";
+                if (lowRam) {
+                    dxvkBase +=
+                        ";dxvk.maxMemoryBudget=512" +
+                        ";dxvk.enableMemoryDefrag=True" +
+                        ";d3d9.maxAvailableMemory=512" +
+                        ";d3d9.textureMemory=64";
+                }
                 File dxvkConf = new File(pc, "dxvk.conf");
-                writeText(dxvkConf,
-                    "dxvk.tilerMode = True\n" +
-                    "d3d9.useFP16 = True\n" +
-                    "dxvk.numCompilerThreads = 4\n" +
-                    "d3d9.maxFrameLatency = 2\n" +
-                    "d3d9.deferSurfaceCreation = True\n");
+                writeText(dxvkConf, dxvkBase.replace(';', '\n').replace("=", " = ") + "\n");
 
                 String presetSpec = Ue3GfxConfig.buildSpec(prefs);
+                if (lowRam) {
+                    presetSpec += ";TextureStreaming|PoolSize=96";
+                }
                 String iniOverrides = presetSpec
                     + ";SystemSettings|ResX=" + targetW
                     + ";SystemSettings|ResY=" + targetH;
@@ -230,12 +255,12 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 env.add("HOME=" + dxvkCache.getAbsolutePath());
                 env.add("XDG_CACHE_HOME=" + dxvkCache.getAbsolutePath());
                 env.add("MESA_SHADER_CACHE_DIR=" + mesaCache.getAbsolutePath());
-                env.add("MESA_SHADER_CACHE_MAX_SIZE=1G");
+                env.add("MESA_SHADER_CACHE_MAX_SIZE=" + (lowRam ? "256M" : "1G"));
                 env.add("DXVK_SHADER_CACHE_PATH=" + dxvkCache.getAbsolutePath());
                 env.add("DXVK_STATE_CACHE_PATH=" + dxvkCache.getAbsolutePath());
                 env.add("DXVK_STATE_CACHE=1");
                 env.add("DXVK_CONFIG_FILE=" + dxvkConf.getAbsolutePath());
-                env.add("DXVK_CONFIG=dxvk.tilerMode=True;d3d9.useFP16=True;dxvk.numCompilerThreads=4;d3d9.maxFrameLatency=2;d3d9.deferSurfaceCreation=True");
+                env.add("DXVK_CONFIG=" + dxvkBase);
                 env.add("ME_PC_RES_W=" + targetW);
                 env.add("ME_PC_RES_H=" + targetH);
                 env.add("ME_PC_INI_SET=" + iniOverrides);
@@ -261,7 +286,7 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 }
 
                 String[] args = {binDir.getAbsolutePath(), deps.getAbsolutePath(), user.getAbsolutePath()};
-                Log.i(TAG, "Launching Singularity: bin=" + binDir + " driver=" + gpu.name + " env=" + env);
+                Log.i(TAG, "Launching Singularity: bin=" + binDir + " driver=" + gpu.name + " lowRam=" + lowRam + " env=" + env);
                 boolean ok = nativeStart(library.getAbsolutePath(), args, env.toArray(new String[0]));
                 started = ok;
                 runOnUiThread(() -> {
