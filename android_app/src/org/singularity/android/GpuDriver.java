@@ -92,18 +92,27 @@ final class GpuDriver {
         Info info = resolve(c, prefs);
         if (info.library != null && info.dir != null) {
             String dirSlash = info.dir.endsWith("/") ? info.dir : (info.dir + "/");
+            String natDir = c.getApplicationInfo().nativeLibraryDir;
+            String driverDirSlash = dirSlash;
+            String driverLib = info.library;
             out.add("ME_TURNIP=1");
-            out.add("ME_NATIVE_LIB_DIR=" + c.getApplicationInfo().nativeLibraryDir);
-            out.add("ME_GPU_DRIVER_DIR=" + dirSlash);
-            out.add("ME_GPU_DRIVER_LIB=" + info.library);
+            out.add("ME_NATIVE_LIB_DIR=" + natDir);
+            if (info.isPanvk && hasBundled(c, "libvulkan_panvk_bifrost_shim.so")) {
+                boolean ready = info.dir.equals(natDir) || ensureShimInDir(c, new File(info.dir));
+                if (ready) {
+                    driverLib = "libvulkan_panvk_bifrost_shim.so";
+                    out.add("ME_REAL_GPU_DRIVER_PATH=" + dirSlash + info.library);
+                    out.add("ME_REAL_GPU_DRIVER_LIB=" + info.library);
+                }
+            }
+            out.add("ME_GPU_DRIVER_DIR=" + driverDirSlash);
+            out.add("ME_GPU_DRIVER_LIB=" + driverLib);
             if (info.isPanvk) {
                 boolean isCustom = info.id != null && info.id.startsWith("custom_");
                 if (!isCustom) {
-                    /* Built-in PanVK 1.4.363 requires MESA_GRALLOC_LINEAR=1 on Mali/MediaTek. */
                     out.add("MESA_GRALLOC_LINEAR=1");
                     if (info.isPanvkJm) out.add("R10_PANVK_DEFER_OCCLUSION=1");
                 } else {
-                    /* Newer custom PanVK-kbase builds (Mesa 26.x) often fail WSI/AHB import with MESA_GRALLOC_LINEAR=1. */
                     out.add("PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1");
                     if (prefs.getBoolean("customGrallocLinear", false)) {
                         out.add("MESA_GRALLOC_LINEAR=1");
@@ -115,6 +124,27 @@ final class GpuDriver {
             }
         }
         return out;
+    }
+
+    private static boolean ensureShimInDir(Context c, File targetDir) {
+        File src = new File(c.getApplicationInfo().nativeLibraryDir, "libvulkan_panvk_bifrost_shim.so");
+        if (!src.isFile()) return false;
+        File dst = new File(targetDir, "libvulkan_panvk_bifrost_shim.so");
+        if (dst.isFile() && dst.length() == src.length()) {
+            dst.setReadable(true, false);
+            dst.setExecutable(true, false);
+            return true;
+        }
+        try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        } catch (IOException e) {
+            return false;
+        }
+        dst.setReadable(true, false);
+        dst.setExecutable(true, false);
+        return true;
     }
 
     static Info customInfo(Context c, SharedPreferences prefs) {

@@ -226,7 +226,7 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 List<String> env = new ArrayList<>();
                 env.add("ME_PC_LOG_PATH=" + logFile.getAbsolutePath());
                 env.add("DXVK_LOG_PATH=" + logFile.getParentFile().getAbsolutePath());
-                env.add("DXVK_LOG_LEVEL=warn");
+                env.add("DXVK_LOG_LEVEL=info");
                 env.add("HOME=" + dxvkCache.getAbsolutePath());
                 env.add("XDG_CACHE_HOME=" + dxvkCache.getAbsolutePath());
                 env.add("MESA_SHADER_CACHE_DIR=" + mesaCache.getAbsolutePath());
