@@ -122,11 +122,14 @@ _Static_assert(sizeof(struct hwvulkan_module_t) == 248U, "hwvulkan_module_t ABI 
 
 #define MAX_INSTANCES 16U
 #define MAX_PHYS_CACHE 32U
+#define MAX_DEVICES 8U
+#define MAX_MEM_TRACK 8192U
 
 struct shim_instance_entry {
     bool active;
     VkInstance instance;
     PFN_vkGetInstanceProcAddr real_gipa;
+    PFN_vkGetDeviceProcAddr real_GetDeviceProcAddr;
     PFN_vkDestroyInstance real_DestroyInstance;
     PFN_vkGetPhysicalDeviceProperties real_GetPhysicalDeviceProperties;
     PFN_vkGetPhysicalDeviceProperties2 real_GetPhysicalDeviceProperties2;
@@ -135,6 +138,38 @@ struct shim_instance_entry {
     PFN_vkGetPhysicalDeviceFeatures2 real_GetPhysicalDeviceFeatures2KHR;
     PFN_vkEnumerateDeviceExtensionProperties real_EnumerateDeviceExtensionProperties;
     PFN_vkCreateDevice real_CreateDevice;
+};
+
+struct shim_device_entry {
+    bool active;
+    VkDevice device;
+    PFN_vkGetDeviceProcAddr real_gdpa;
+    PFN_vkDestroyDevice real_DestroyDevice;
+    PFN_vkAllocateMemory real_AllocateMemory;
+    PFN_vkFreeMemory real_FreeMemory;
+    PFN_vkCreateDescriptorPool real_CreateDescriptorPool;
+    PFN_vkDestroyDescriptorPool real_DestroyDescriptorPool;
+    PFN_vkCreateGraphicsPipelines real_CreateGraphicsPipelines;
+    PFN_vkDestroyPipeline real_DestroyPipeline;
+    PFN_vkResetCommandPool real_ResetCommandPool;
+    PFN_vkTrimCommandPool real_TrimCommandPool;
+    PFN_vkResetCommandBuffer real_ResetCommandBuffer;
+};
+
+struct shim_mem_snapshot {
+    bool should_log;
+    unsigned long long alloc_mb;
+    uint32_t alloc_cnt;
+    uint32_t free_cnt;
+    uint32_t desc_live;
+    uint32_t pipes_live;
+    uint32_t cmd_resets;
+};
+
+struct shim_mem_slot {
+    uint8_t state;
+    VkDeviceMemory memory;
+    uint64_t size;
 };
 
 struct shim_phys_entry {
@@ -153,6 +188,17 @@ static PFN_vkGetInstanceProcAddr g_real_icd_gipa = NULL;
 static PFN_vkGetPhysicalDeviceProcAddr g_real_icd_gpda = NULL;
 static struct shim_instance_entry g_instances[MAX_INSTANCES];
 static struct shim_phys_entry g_phys[MAX_PHYS_CACHE];
+static struct shim_device_entry g_devices[MAX_DEVICES];
+static struct shim_mem_slot g_mem_slots[MAX_MEM_TRACK];
+static uint64_t g_alloc_live_bytes = 0ULL;
+static uint64_t g_last_logged_bytes = 0ULL;
+static uint32_t g_alloc_cnt = 0U;
+static uint32_t g_free_cnt = 0U;
+static uint32_t g_desc_live = 0U;
+static uint32_t g_last_logged_desc = 0U;
+static uint32_t g_pipes_live = 0U;
+static uint32_t g_last_logged_pipes = 0U;
+static uint32_t g_cmd_resets = 0U;
 
 static void spin_lock(void)
 {
@@ -222,6 +268,7 @@ static void record_instance(VkInstance instance, PFN_vkGetInstanceProcAddr gipa)
     entry.active = true;
     entry.instance = instance;
     entry.real_gipa = gipa;
+    entry.real_GetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)gipa(instance, "vkGetDeviceProcAddr");
     entry.real_DestroyInstance = (PFN_vkDestroyInstance)gipa(instance, "vkDestroyInstance");
     entry.real_GetPhysicalDeviceProperties = (PFN_vkGetPhysicalDeviceProperties)gipa(
         instance, "vkGetPhysicalDeviceProperties");
@@ -535,6 +582,414 @@ static VkResult shim_EnumerateDeviceExtensionProperties(
     return out_res;
 }
 
+static void record_device(VkDevice device, PFN_vkGetDeviceProcAddr gdpa)
+{
+    if (!device || !gdpa) {
+        return;
+    }
+    struct shim_device_entry entry;
+    memset(&entry, 0, sizeof(entry));
+    entry.active = true;
+    entry.device = device;
+    entry.real_gdpa = gdpa;
+    entry.real_DestroyDevice = (PFN_vkDestroyDevice)gdpa(device, "vkDestroyDevice");
+    entry.real_AllocateMemory = (PFN_vkAllocateMemory)gdpa(device, "vkAllocateMemory");
+    entry.real_FreeMemory = (PFN_vkFreeMemory)gdpa(device, "vkFreeMemory");
+    entry.real_CreateDescriptorPool = (PFN_vkCreateDescriptorPool)gdpa(device, "vkCreateDescriptorPool");
+    entry.real_DestroyDescriptorPool = (PFN_vkDestroyDescriptorPool)gdpa(device, "vkDestroyDescriptorPool");
+    entry.real_CreateGraphicsPipelines = (PFN_vkCreateGraphicsPipelines)gdpa(device, "vkCreateGraphicsPipelines");
+    entry.real_DestroyPipeline = (PFN_vkDestroyPipeline)gdpa(device, "vkDestroyPipeline");
+    entry.real_ResetCommandPool = (PFN_vkResetCommandPool)gdpa(device, "vkResetCommandPool");
+    entry.real_TrimCommandPool = (PFN_vkTrimCommandPool)gdpa(device, "vkTrimCommandPool");
+    if (!entry.real_TrimCommandPool) {
+        entry.real_TrimCommandPool = (PFN_vkTrimCommandPool)gdpa(device, "vkTrimCommandPoolKHR");
+    }
+    entry.real_ResetCommandBuffer = (PFN_vkResetCommandBuffer)gdpa(device, "vkResetCommandBuffer");
+
+    spin_lock();
+    for (uint32_t i = 0U; i < MAX_DEVICES; i++) {
+        if (g_devices[i].active && g_devices[i].device == device) {
+            g_devices[i] = entry;
+            spin_unlock();
+            return;
+        }
+    }
+    for (uint32_t i = 0U; i < MAX_DEVICES; i++) {
+        if (!g_devices[i].active) {
+            g_devices[i] = entry;
+            spin_unlock();
+            return;
+        }
+    }
+    g_devices[0] = entry;
+    spin_unlock();
+}
+
+static bool get_device_entry(VkDevice device, struct shim_device_entry *out)
+{
+    spin_lock();
+    for (uint32_t i = 0U; i < MAX_DEVICES; i++) {
+        if (g_devices[i].active && g_devices[i].device == device) {
+            *out = g_devices[i];
+            spin_unlock();
+            return true;
+        }
+    }
+    spin_unlock();
+    return false;
+}
+
+static bool get_first_active_device(struct shim_device_entry *out)
+{
+    spin_lock();
+    for (uint32_t i = 0U; i < MAX_DEVICES; i++) {
+        if (g_devices[i].active) {
+            *out = g_devices[i];
+            spin_unlock();
+            return true;
+        }
+    }
+    spin_unlock();
+    return false;
+}
+
+static void remove_device(VkDevice device)
+{
+    spin_lock();
+    for (uint32_t i = 0U; i < MAX_DEVICES; i++) {
+        if (g_devices[i].active && g_devices[i].device == device) {
+            g_devices[i].active = false;
+        }
+    }
+    spin_unlock();
+}
+
+static uint32_t mem_hash(VkDeviceMemory mem)
+{
+    uint64_t x = mem;
+    x ^= x >> 33U;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33U;
+    return (uint32_t)(x & (MAX_MEM_TRACK - 1U));
+}
+
+static void track_mem_alloc_locked(VkDeviceMemory mem, uint64_t size)
+{
+    uint32_t start = mem_hash(mem);
+    uint32_t first_tomb = MAX_MEM_TRACK;
+    for (uint32_t step = 0U; step < MAX_MEM_TRACK; step++) {
+        uint32_t idx = (start + step) & (MAX_MEM_TRACK - 1U);
+        uint8_t st = g_mem_slots[idx].state;
+        if (st == 1U && g_mem_slots[idx].memory == mem) {
+            g_alloc_live_bytes = g_alloc_live_bytes - g_mem_slots[idx].size + size;
+            g_mem_slots[idx].size = size;
+            return;
+        }
+        if (st == 2U && first_tomb == MAX_MEM_TRACK) {
+            first_tomb = idx;
+        }
+        if (st == 0U) {
+            uint32_t dst = first_tomb < MAX_MEM_TRACK ? first_tomb : idx;
+            g_mem_slots[dst].state = 1U;
+            g_mem_slots[dst].memory = mem;
+            g_mem_slots[dst].size = size;
+            g_alloc_live_bytes += size;
+            g_alloc_cnt += 1U;
+            return;
+        }
+    }
+}
+
+static void track_mem_free_locked(VkDeviceMemory mem)
+{
+    uint32_t start = mem_hash(mem);
+    for (uint32_t step = 0U; step < MAX_MEM_TRACK; step++) {
+        uint32_t idx = (start + step) & (MAX_MEM_TRACK - 1U);
+        uint8_t st = g_mem_slots[idx].state;
+        if (st == 0U) {
+            return;
+        }
+        if (st == 1U && g_mem_slots[idx].memory == mem) {
+            if (g_alloc_live_bytes >= g_mem_slots[idx].size) {
+                g_alloc_live_bytes -= g_mem_slots[idx].size;
+            } else {
+                g_alloc_live_bytes = 0ULL;
+            }
+            g_mem_slots[idx].state = 2U;
+            g_mem_slots[idx].memory = 0ULL;
+            g_mem_slots[idx].size = 0ULL;
+            g_free_cnt += 1U;
+            return;
+        }
+    }
+}
+
+static void capture_mem_snapshot_locked(struct shim_mem_snapshot *snap)
+{
+    const uint64_t thresh = 32ULL << 20U;
+    uint64_t diff_bytes = g_alloc_live_bytes >= g_last_logged_bytes
+        ? (g_alloc_live_bytes - g_last_logged_bytes)
+        : (g_last_logged_bytes - g_alloc_live_bytes);
+    uint32_t diff_desc = g_desc_live >= g_last_logged_desc
+        ? (g_desc_live - g_last_logged_desc)
+        : (g_last_logged_desc - g_desc_live);
+    uint32_t diff_pipes = g_pipes_live >= g_last_logged_pipes
+        ? (g_pipes_live - g_last_logged_pipes)
+        : (g_last_logged_pipes - g_pipes_live);
+
+    if (diff_bytes >= thresh || diff_desc >= 50U || diff_pipes >= 25U) {
+        g_last_logged_bytes = g_alloc_live_bytes;
+        g_last_logged_desc = g_desc_live;
+        g_last_logged_pipes = g_pipes_live;
+        snap->should_log = true;
+        snap->alloc_mb = (unsigned long long)(g_alloc_live_bytes >> 20U);
+        snap->alloc_cnt = g_alloc_cnt;
+        snap->free_cnt = g_free_cnt;
+        snap->desc_live = g_desc_live;
+        snap->pipes_live = g_pipes_live;
+        snap->cmd_resets = g_cmd_resets;
+    } else {
+        snap->should_log = false;
+    }
+}
+
+static void emit_mem_snapshot(const struct shim_mem_snapshot *snap)
+{
+    if (snap->should_log) {
+        __android_log_print(SHIM_ANDROID_LOG_INFO, SHIM_LOG_TAG,
+            "mem alloc_live=%lluM alloc_cnt=%u free_cnt=%u desc_live=%u pipes_live=%u cmd_resets=%u",
+            snap->alloc_mb, snap->alloc_cnt, snap->free_cnt, snap->desc_live, snap->pipes_live, snap->cmd_resets);
+    }
+}
+
+static VkResult shim_AllocateMemory(
+    VkDevice device,
+    const VkMemoryAllocateInfo *pAllocateInfo,
+    const VkAllocationCallbacks *pAllocator,
+    VkDeviceMemory *pMemory)
+{
+    struct shim_device_entry dev;
+    if (!get_device_entry(device, &dev) || !dev.real_AllocateMemory) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    VkResult res = dev.real_AllocateMemory(device, pAllocateInfo, pAllocator, pMemory);
+    if (res == VK_SUCCESS && pAllocateInfo && pMemory && *pMemory != 0ULL) {
+        struct shim_mem_snapshot snap;
+        spin_lock();
+        track_mem_alloc_locked(*pMemory, pAllocateInfo->allocationSize);
+        capture_mem_snapshot_locked(&snap);
+        spin_unlock();
+        emit_mem_snapshot(&snap);
+    }
+    return res;
+}
+
+static void shim_FreeMemory(
+    VkDevice device,
+    VkDeviceMemory memory,
+    const VkAllocationCallbacks *pAllocator)
+{
+    struct shim_device_entry dev;
+    if (!get_device_entry(device, &dev) || !dev.real_FreeMemory) {
+        return;
+    }
+    dev.real_FreeMemory(device, memory, pAllocator);
+    if (memory != 0ULL) {
+        struct shim_mem_snapshot snap;
+        spin_lock();
+        track_mem_free_locked(memory);
+        capture_mem_snapshot_locked(&snap);
+        spin_unlock();
+        emit_mem_snapshot(&snap);
+    }
+}
+
+static VkResult shim_CreateDescriptorPool(
+    VkDevice device,
+    const VkDescriptorPoolCreateInfo *pCreateInfo,
+    const VkAllocationCallbacks *pAllocator,
+    VkDescriptorPool *pDescriptorPool)
+{
+    struct shim_device_entry dev;
+    if (!get_device_entry(device, &dev) || !dev.real_CreateDescriptorPool) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    VkResult res = dev.real_CreateDescriptorPool(device, pCreateInfo, pAllocator, pDescriptorPool);
+    if (res == VK_SUCCESS && pDescriptorPool && *pDescriptorPool != 0ULL) {
+        struct shim_mem_snapshot snap;
+        spin_lock();
+        g_desc_live += 1U;
+        capture_mem_snapshot_locked(&snap);
+        spin_unlock();
+        emit_mem_snapshot(&snap);
+    }
+    return res;
+}
+
+static void shim_DestroyDescriptorPool(
+    VkDevice device,
+    VkDescriptorPool descriptorPool,
+    const VkAllocationCallbacks *pAllocator)
+{
+    struct shim_device_entry dev;
+    if (!get_device_entry(device, &dev) || !dev.real_DestroyDescriptorPool) {
+        return;
+    }
+    dev.real_DestroyDescriptorPool(device, descriptorPool, pAllocator);
+    if (descriptorPool != 0ULL) {
+        struct shim_mem_snapshot snap;
+        spin_lock();
+        if (g_desc_live > 0U) {
+            g_desc_live -= 1U;
+        }
+        capture_mem_snapshot_locked(&snap);
+        spin_unlock();
+        emit_mem_snapshot(&snap);
+    }
+}
+
+static VkResult shim_CreateGraphicsPipelines(
+    VkDevice device,
+    VkPipelineCache pipelineCache,
+    uint32_t createInfoCount,
+    const VkGraphicsPipelineCreateInfo *pCreateInfos,
+    const VkAllocationCallbacks *pAllocator,
+    VkPipeline *pPipelines)
+{
+    struct shim_device_entry dev;
+    if (!get_device_entry(device, &dev) || !dev.real_CreateGraphicsPipelines) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    VkResult res = dev.real_CreateGraphicsPipelines(
+        device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
+    if (pPipelines && createInfoCount > 0U) {
+        uint32_t created = 0U;
+        for (uint32_t i = 0U; i < createInfoCount; i++) {
+            if (pPipelines[i] != 0ULL) {
+                created += 1U;
+            }
+        }
+        if (created > 0U) {
+            struct shim_mem_snapshot snap;
+            spin_lock();
+            g_pipes_live += created;
+            capture_mem_snapshot_locked(&snap);
+            spin_unlock();
+            emit_mem_snapshot(&snap);
+        }
+    }
+    return res;
+}
+
+static void shim_DestroyPipeline(
+    VkDevice device,
+    VkPipeline pipeline,
+    const VkAllocationCallbacks *pAllocator)
+{
+    struct shim_device_entry dev;
+    if (!get_device_entry(device, &dev) || !dev.real_DestroyPipeline) {
+        return;
+    }
+    dev.real_DestroyPipeline(device, pipeline, pAllocator);
+    if (pipeline != 0ULL) {
+        struct shim_mem_snapshot snap;
+        spin_lock();
+        if (g_pipes_live > 0U) {
+            g_pipes_live -= 1U;
+        }
+        capture_mem_snapshot_locked(&snap);
+        spin_unlock();
+        emit_mem_snapshot(&snap);
+    }
+}
+
+static VkResult shim_ResetCommandPool(
+    VkDevice device,
+    VkCommandPool commandPool,
+    VkCommandPoolResetFlags flags)
+{
+    struct shim_device_entry dev;
+    if (!get_device_entry(device, &dev) || !dev.real_ResetCommandPool) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    VkResult res = dev.real_ResetCommandPool(
+        device, commandPool, flags | VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT);
+    if (res == VK_SUCCESS && dev.real_TrimCommandPool) {
+        dev.real_TrimCommandPool(device, commandPool, 0U);
+    }
+    spin_lock();
+    g_cmd_resets += 1U;
+    spin_unlock();
+    return res;
+}
+
+static VkResult shim_ResetCommandBuffer(
+    VkCommandBuffer commandBuffer,
+    VkCommandBufferResetFlags flags)
+{
+    struct shim_device_entry dev;
+    if (!get_first_active_device(&dev) || !dev.real_ResetCommandBuffer) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    return dev.real_ResetCommandBuffer(
+        commandBuffer, flags | VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
+}
+
+static void shim_DestroyDevice(
+    VkDevice device,
+    const VkAllocationCallbacks *pAllocator)
+{
+    struct shim_device_entry dev;
+    if (get_device_entry(device, &dev) && dev.real_DestroyDevice) {
+        dev.real_DestroyDevice(device, pAllocator);
+    }
+    remove_device(device);
+}
+
+static PFN_vkVoidFunction shim_GetDeviceProcAddr(
+    VkDevice device,
+    const char *pName)
+{
+    if (!pName) {
+        return NULL;
+    }
+    if (strcmp(pName, "vkGetDeviceProcAddr") == 0) {
+        return (PFN_vkVoidFunction)shim_GetDeviceProcAddr;
+    }
+    if (strcmp(pName, "vkDestroyDevice") == 0) {
+        return (PFN_vkVoidFunction)shim_DestroyDevice;
+    }
+    if (strcmp(pName, "vkAllocateMemory") == 0) {
+        return (PFN_vkVoidFunction)shim_AllocateMemory;
+    }
+    if (strcmp(pName, "vkFreeMemory") == 0) {
+        return (PFN_vkVoidFunction)shim_FreeMemory;
+    }
+    if (strcmp(pName, "vkCreateDescriptorPool") == 0) {
+        return (PFN_vkVoidFunction)shim_CreateDescriptorPool;
+    }
+    if (strcmp(pName, "vkDestroyDescriptorPool") == 0) {
+        return (PFN_vkVoidFunction)shim_DestroyDescriptorPool;
+    }
+    if (strcmp(pName, "vkCreateGraphicsPipelines") == 0) {
+        return (PFN_vkVoidFunction)shim_CreateGraphicsPipelines;
+    }
+    if (strcmp(pName, "vkDestroyPipeline") == 0) {
+        return (PFN_vkVoidFunction)shim_DestroyPipeline;
+    }
+    if (strcmp(pName, "vkResetCommandPool") == 0) {
+        return (PFN_vkVoidFunction)shim_ResetCommandPool;
+    }
+    if (strcmp(pName, "vkResetCommandBuffer") == 0) {
+        return (PFN_vkVoidFunction)shim_ResetCommandBuffer;
+    }
+    struct shim_device_entry dev;
+    if (device != NULL && get_device_entry(device, &dev) && dev.real_gdpa) {
+        return dev.real_gdpa(device, pName);
+    }
+    return NULL;
+}
+
 static VkResult shim_CreateDevice(
     VkPhysicalDevice phys,
     const VkDeviceCreateInfo *pCreateInfo,
@@ -546,13 +1001,21 @@ static VkResult shim_CreateDevice(
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     if (!is_bifrost_shim_needed(&inst, phys)) {
-        return inst.real_CreateDevice(phys, pCreateInfo, pAllocator, pDevice);
+        VkResult raw_res = inst.real_CreateDevice(phys, pCreateInfo, pAllocator, pDevice);
+        if (raw_res == VK_SUCCESS && pDevice && *pDevice && inst.real_GetDeviceProcAddr) {
+            record_device(*pDevice, inst.real_GetDeviceProcAddr);
+        }
+        return raw_res;
     }
 
     struct PanvkSanitizedDeviceCreate sanitized;
     panvk_bifrost_sanitize_device_create_info(pCreateInfo, &sanitized);
     VkResult res = inst.real_CreateDevice(phys, &sanitized.info, pAllocator, pDevice);
     panvk_bifrost_free_sanitized_device_create(&sanitized);
+
+    if (res == VK_SUCCESS && pDevice && *pDevice && inst.real_GetDeviceProcAddr) {
+        record_device(*pDevice, inst.real_GetDeviceProcAddr);
+    }
 
     __android_log_print(SHIM_ANDROID_LOG_INFO, SHIM_LOG_TAG,
         "vkCreateDevice(sanitized exts=%u) -> %d",
@@ -593,6 +1056,9 @@ static PFN_vkVoidFunction lookup_intercept(const char *pName)
     }
     if (strcmp(pName, "vkCreateDevice") == 0) {
         return (PFN_vkVoidFunction)shim_CreateDevice;
+    }
+    if (strcmp(pName, "vkGetDeviceProcAddr") == 0) {
+        return (PFN_vkVoidFunction)shim_GetDeviceProcAddr;
     }
     if (strcmp(pName, "vkDestroyInstance") == 0) {
         return (PFN_vkVoidFunction)shim_DestroyInstance;

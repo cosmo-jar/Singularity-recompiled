@@ -224,15 +224,17 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 int compilerThreads = lowRam ? 2 : 4;
                 String dxvkBase =
                     "dxvk.tilerMode=True;" +
-                    "d3d9.useFP16=True;" +
+                    "d3d9.useFP16=" + (lowRam ? "False" : "True") + ";" +
                     "dxvk.numCompilerThreads=" + compilerThreads + ";" +
-                    "d3d9.maxFrameLatency=2;" +
+                    "d3d9.maxFrameLatency=" + (lowRam ? "1" : "2") + ";" +
                     "d3d9.deferSurfaceCreation=True";
                 if (lowRam) {
                     dxvkBase +=
-                        ";dxvk.maxMemoryBudget=512" +
+                        ";dxvk.enableGraphicsPipelineLibrary=False" +
+                        ";dxvk.trackPipelineLifetime=True" +
+                        ";dxvk.maxMemoryBudget=256" +
                         ";dxvk.enableMemoryDefrag=True" +
-                        ";d3d9.maxAvailableMemory=512" +
+                        ";d3d9.maxAvailableMemory=256" +
                         ";d3d9.textureMemory=64";
                 }
                 File dxvkConf = new File(pc, "dxvk.conf");

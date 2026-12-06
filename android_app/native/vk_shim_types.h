@@ -31,9 +31,22 @@ typedef int32_t VkResult;
 typedef struct VkInstance_T *VkInstance;
 typedef struct VkPhysicalDevice_T *VkPhysicalDevice;
 typedef struct VkDevice_T *VkDevice;
+typedef struct VkCommandBuffer_T *VkCommandBuffer;
+typedef uint64_t VkDeviceMemory;
+typedef uint64_t VkDescriptorPool;
+typedef uint64_t VkPipeline;
+typedef uint64_t VkPipelineCache;
+typedef uint64_t VkCommandPool;
+typedef VkFlags VkCommandPoolResetFlags;
+typedef VkFlags VkCommandPoolTrimFlags;
+typedef VkFlags VkCommandBufferResetFlags;
+#define VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT 0x00000001U
+#define VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT 0x00000001U
 typedef struct VkAllocationCallbacks VkAllocationCallbacks;
 typedef struct VkDeviceQueueCreateInfo VkDeviceQueueCreateInfo;
 typedef struct VkApplicationInfo VkApplicationInfo;
+typedef struct VkDescriptorPoolCreateInfo VkDescriptorPoolCreateInfo;
+typedef struct VkGraphicsPipelineCreateInfo VkGraphicsPipelineCreateInfo;
 typedef void (*PFN_vkVoidFunction)(void);
 
 typedef enum VkStructureType {
@@ -494,5 +507,69 @@ typedef struct VkInstanceCreateInfo {
     uint32_t enabledExtensionCount;
     const char *const *ppEnabledExtensionNames;
 } VkInstanceCreateInfo;
+
+typedef struct VkMemoryAllocateInfo {
+    VkStructureType sType;
+    const void *pNext;
+    VkDeviceSize allocationSize;
+    uint32_t memoryTypeIndex;
+} VkMemoryAllocateInfo;
+
+typedef PFN_vkVoidFunction (*PFN_vkGetDeviceProcAddr)(
+    VkDevice device,
+    const char *pName);
+
+typedef void (*PFN_vkDestroyDevice)(
+    VkDevice device,
+    const VkAllocationCallbacks *pAllocator);
+
+typedef VkResult (*PFN_vkAllocateMemory)(
+    VkDevice device,
+    const VkMemoryAllocateInfo *pAllocateInfo,
+    const VkAllocationCallbacks *pAllocator,
+    VkDeviceMemory *pMemory);
+
+typedef void (*PFN_vkFreeMemory)(
+    VkDevice device,
+    VkDeviceMemory memory,
+    const VkAllocationCallbacks *pAllocator);
+
+typedef VkResult (*PFN_vkCreateDescriptorPool)(
+    VkDevice device,
+    const VkDescriptorPoolCreateInfo *pCreateInfo,
+    const VkAllocationCallbacks *pAllocator,
+    VkDescriptorPool *pDescriptorPool);
+
+typedef void (*PFN_vkDestroyDescriptorPool)(
+    VkDevice device,
+    VkDescriptorPool descriptorPool,
+    const VkAllocationCallbacks *pAllocator);
+
+typedef VkResult (*PFN_vkCreateGraphicsPipelines)(
+    VkDevice device,
+    VkPipelineCache pipelineCache,
+    uint32_t createInfoCount,
+    const VkGraphicsPipelineCreateInfo *pCreateInfos,
+    const VkAllocationCallbacks *pAllocator,
+    VkPipeline *pPipelines);
+
+typedef void (*PFN_vkDestroyPipeline)(
+    VkDevice device,
+    VkPipeline pipeline,
+    const VkAllocationCallbacks *pAllocator);
+
+typedef VkResult (*PFN_vkResetCommandPool)(
+    VkDevice device,
+    VkCommandPool commandPool,
+    VkCommandPoolResetFlags flags);
+
+typedef void (*PFN_vkTrimCommandPool)(
+    VkDevice device,
+    VkCommandPool commandPool,
+    VkCommandPoolTrimFlags flags);
+
+typedef VkResult (*PFN_vkResetCommandBuffer)(
+    VkCommandBuffer commandBuffer,
+    VkCommandBufferResetFlags flags);
 
 #endif
