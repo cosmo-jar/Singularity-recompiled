@@ -19,7 +19,7 @@
 2. **Рантайм Win32 и подсистем игры**
    Лёгкий нативный рантайм реализует необходимые для Unreal Engine 3 и PhysX 2.8.3 вызовы Win32, DirectInput, XAudio2, потоков и управления памятью.
 3. **Графика (`Direct3D 9 -> Vulkan`)**
-   Вызовы Direct3D 9 транслируются в Vulkan через **DXVK Native**. В APK встроены драйверы **Mesa PanVK** (ARM Mali) и **Turnip** (Qualcomm Adreno), а также поддерживается импорт любых пользовательских драйверов AdrenoTools в формате `.zip`.
+   Вызовы Direct3D 9 транслируются в Vulkan через **DXVK Native**. В APK встроены драйверы **Mesa PanVK** (ARM Mali + шим совместимости для Bifrost v7), **Turnip** (Qualcomm Adreno) и **ALT Adreno** (Qualcomm Adreno 840 Vulkan 1.4), а также поддерживается импорт пользовательских драйверов AdrenoTools в формате `.zip`.
 4. **Нативный Android-лаунчер и управление**
    Вертикальный лаунчер с автоматическим определением языка системы (русский / английский), пресетами и тонкой настройкой графики UE3, проверкой обновлений с GitHub, поддержкой геймпадов и полностью настраиваемым сенсорным управлением.
 
@@ -65,8 +65,8 @@
 
 ### Статус тестирования
 
-- **ARM Mali (MediaTek):** порт тестировался на **MediaTek Dimensity 8350 (Mali-G615 MC6)** — стабильные 60 FPS на пресете `Макс. FPS`.
-- **Qualcomm Snapdragon (Adreno):** ** игра тестировалась.** Snapdragon 8 Gen 2, Qualcomm Snapdragon 7 Gen 3 (with [Last driver](https://github.com/K11MCH1/AdrenoToolsDrivers/releases)), Qualcomm Snapdragon 8 Elite - работает. В APK уже встроен драйвер Turnip и поддерживается импорт кастомных `.zip` AdrenoTools в меню **Настройки -> Драйвер Vulkan -> Импорт .zip**. Отзывы и логи от владельцев устройств на Snapdragon приветствуются в [Issues](https://github.com/cosmo-jar/Singularity-recompiled/issues).
+- **ARM Mali (MediaTek):** протестировано на **MediaTek Dimensity 8350 / 8350 Ultra (Mali-G615 MC6)** (стабильные 60 FPS на пресете `Макс. FPS`) и **MediaTek Helio G100** (~30 FPS). Базовая сборка `libmepc.so` под ARMv8.0-A и встроенный PanVK Bifrost-шим поддерживают как процессоры ARMv8.2-A / старые ARM64, так и GPU линейки Bifrost (`Mali-G76` и др.).
+- **Qualcomm Snapdragon (Adreno):** протестировано на **Snapdragon 8 Gen 2**, **Snapdragon 7 Gen 3** (через встроенный **ALT Adreno** / [K11MCH1/AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers/releases)) и **Snapdragon 8 Elite**. В APK встроены **Turnip** и **ALT Adreno (Qualcomm 840 Vulkan 1.4)**, а также поддерживается импорт кастомных `.zip` AdrenoTools в меню **Настройки -> Выбор драйвера -> Импорт .zip**. Отзывы и логи от владельцев устройств на Snapdragon приветствуются в [Issues](https://github.com/cosmo-jar/Singularity-recompiled/issues).
 
 ### Рекомендуемые драйверы Vulkan для Mali
 
@@ -78,7 +78,14 @@
 | `mali-panvk-27.0.0-devel-r10.zip` | [JimVulkan/mali-panvk](https://github.com/JimVulkan/mali-panvk/releases) |
 | `panvk_faux123_v1.1.9.adpkg.zip` | [faux123/panvk-faux123-driver-rg556](https://github.com/faux123/panvk-faux123-driver-rg556/releases) |
 
-Для адрено если игра не работает: [Last driver](https://github.com/K11MCH1/AdrenoToolsDrivers/releases)
+### Альтернативные драйверы Vulkan для Qualcomm Snapdragon (Adreno)
+
+Если игра не запускается на встроенных **Turnip**, **ALT Adreno** или **Системный**, попробуйте скачать один из пакетов AdrenoTools и импортировать через **Настройки -> Выбор драйвера -> Импорт .zip**:
+
+- **[Папка с драйверами на Google Drive](https://drive.google.com/drive/folders/1qoyO58K1jvHeMu-GFUZJQSpywPmN6G1_?usp=sharing)**:
+  - `Turnip_Gen8_V37.zip` *(Vulkan 1.4.359)*, `Turnip-A81X-V1U-PR2.zip` *(A810/A812, Vulkan 1.4.363)*, `AXXX-Y3.2.zip` *(A8XX, Vulkan 1.4.335)* — для процессоров **Snapdragon 8 Elite (Adreno 8xx)**.
+  - `Turnip_v27.0.0-R3.zip` *(Mesa 27.0.0, Vulkan 1.4.368)* — свежий универсальный Turnip для **Adreno 6xx / 7xx / 8xx**.
+- Другие релизы: [K11MCH1/AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers/releases)
 
 ---
 
@@ -86,4 +93,5 @@
 
 - **[sp00nznet/pcrecomp](https://github.com/sp00nznet/pcrecomp)** — основной инструмент статической рекомпиляции классических ПК-приложений (`x86 -> C -> native ARM64`).
 - **DXVK Native**, **Mesa PanVK**, **Freedreno Turnip** и **AdrenoTools** — трансляция Direct3D 9 в Vulkan и загрузка пользовательских Vulkan-драйверов на Android.
+- **[AdnanFoisal (Adnan)](https://github.com/AdnanFoisal)** ([PR #2](https://github.com/cosmo-jar/Singularity-recompiled/pull/2)) — идея и реализация шима `descriptorIndexing` для PanVK Bifrost v7, настройка лимитов памяти для Mali с малым объёмом ОЗУ и диагностика вылетов ARMv8.4 `LRCPC2` `SIGILL`.
 - Порт и Android-лаунчер: **[cosmo-jar](https://github.com/cosmo-jar)**.

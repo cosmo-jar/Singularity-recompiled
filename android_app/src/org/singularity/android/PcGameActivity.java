@@ -183,6 +183,18 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
+    private boolean isLowRamDevice() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am == null) return false;
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return mi.totalMem > 0 && mi.totalMem <= (6L << 30) + (512L << 20);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private void startGame() {
         if (started) return;
         SharedPreferences prefs = getSharedPreferences("singularity", MODE_PRIVATE);
@@ -208,15 +220,32 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 dxvkCache.mkdirs();
                 File mesaCache = new File(getFilesDir(), "mesa_shader_cache");
                 mesaCache.mkdirs();
+                GpuDriver.Info gpu = GpuDriver.resolve(this, prefs);
+                boolean lowRam = isLowRamDevice();
+                boolean lowRamPanvk = lowRam && gpu.isPanvk;
+                int compilerThreads = lowRam ? 2 : 4;
+                String dxvkBase =
+                    "dxvk.tilerMode=True;" +
+                    "d3d9.useFP16=" + (lowRamPanvk ? "False" : "True") + ";" +
+                    "dxvk.numCompilerThreads=" + compilerThreads + ";" +
+                    "d3d9.maxFrameLatency=" + (lowRamPanvk ? "1" : "2") + ";" +
+                    "d3d9.deferSurfaceCreation=True";
+                if (lowRamPanvk) {
+                    dxvkBase +=
+                        ";dxvk.enableGraphicsPipelineLibrary=False" +
+                        ";dxvk.trackPipelineLifetime=True" +
+                        ";dxvk.maxMemoryBudget=256" +
+                        ";dxvk.enableMemoryDefrag=True" +
+                        ";d3d9.maxAvailableMemory=256" +
+                        ";d3d9.textureMemory=64";
+                }
                 File dxvkConf = new File(pc, "dxvk.conf");
-                writeText(dxvkConf,
-                    "dxvk.tilerMode = True\n" +
-                    "d3d9.useFP16 = True\n" +
-                    "dxvk.numCompilerThreads = 4\n" +
-                    "d3d9.maxFrameLatency = 2\n" +
-                    "d3d9.deferSurfaceCreation = True\n");
+                writeText(dxvkConf, dxvkBase.replace(';', '\n').replace("=", " = ") + "\n");
 
                 String presetSpec = Ue3GfxConfig.buildSpec(prefs);
+                if (lowRamPanvk) {
+                    presetSpec += ";TextureStreaming|PoolSize=96";
+                }
                 String iniOverrides = presetSpec
                     + ";SystemSettings|ResX=" + targetW
                     + ";SystemSettings|ResY=" + targetH;
@@ -230,12 +259,12 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 env.add("HOME=" + dxvkCache.getAbsolutePath());
                 env.add("XDG_CACHE_HOME=" + dxvkCache.getAbsolutePath());
                 env.add("MESA_SHADER_CACHE_DIR=" + mesaCache.getAbsolutePath());
-                env.add("MESA_SHADER_CACHE_MAX_SIZE=1G");
+                env.add("MESA_SHADER_CACHE_MAX_SIZE=" + (lowRamPanvk ? "256M" : "1G"));
                 env.add("DXVK_SHADER_CACHE_PATH=" + dxvkCache.getAbsolutePath());
                 env.add("DXVK_STATE_CACHE_PATH=" + dxvkCache.getAbsolutePath());
                 env.add("DXVK_STATE_CACHE=1");
                 env.add("DXVK_CONFIG_FILE=" + dxvkConf.getAbsolutePath());
-                env.add("DXVK_CONFIG=dxvk.tilerMode=True;d3d9.useFP16=True;dxvk.numCompilerThreads=4;d3d9.maxFrameLatency=2;d3d9.deferSurfaceCreation=True");
+                env.add("DXVK_CONFIG=" + dxvkBase);
                 env.add("ME_PC_RES_W=" + targetW);
                 env.add("ME_PC_RES_H=" + targetH);
                 env.add("ME_PC_INI_SET=" + iniOverrides);
@@ -245,7 +274,6 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 if (prefs.getBoolean("hleDiag", false)) env.add("ME_PC_STALL_DUMP=1");
                 int up = prefs.getInt("upscaler", 0);
                 if (up > 0) env.add("ME_PC_UPSCALER=" + (up == 1 ? "fsr" : "sgsr"));
-                GpuDriver.Info gpu = GpuDriver.resolve(this, prefs);
                 driverShort = gpu.id.toUpperCase(java.util.Locale.ROOT);
                 showFps = prefs.getBoolean("showFps", true);
                 final float[] sensTable = {0.6f, 1.0f, 1.5f, 2.2f};
@@ -261,7 +289,7 @@ public class PcGameActivity extends Activity implements SurfaceHolder.Callback {
                 }
 
                 String[] args = {binDir.getAbsolutePath(), deps.getAbsolutePath(), user.getAbsolutePath()};
-                Log.i(TAG, "Launching Singularity: bin=" + binDir + " driver=" + gpu.name + " env=" + env);
+                Log.i(TAG, "Launching Singularity: bin=" + binDir + " driver=" + gpu.name + " lowRamPanvk=" + lowRamPanvk + " env=" + env);
                 boolean ok = nativeStart(library.getAbsolutePath(), args, env.toArray(new String[0]));
                 started = ok;
                 runOnUiThread(() -> {

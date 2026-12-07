@@ -34,7 +34,7 @@ public class PcLauncherActivity extends Activity {
     private static final int[] CPUS = {1, 2, 4, 6};
     private static final String[] GPU_KEYS = {
         GpuDriver.MODE_AUTO, GpuDriver.MODE_PANVK, GpuDriver.MODE_PANVK_JM,
-        GpuDriver.MODE_TURNIP, GpuDriver.MODE_SYSTEM, GpuDriver.MODE_CUSTOM
+        GpuDriver.MODE_TURNIP, GpuDriver.MODE_ALT_ADRENO, GpuDriver.MODE_SYSTEM, GpuDriver.MODE_CUSTOM
     };
     private static final int PICK_FOLDER = 30, PICK_DRIVER = 40, REQ_PERM = 50;
 
@@ -51,8 +51,8 @@ public class PcLauncherActivity extends Activity {
                   new String[] {"Auto", "Always", "Off"});
     }
     private String[] gpuLabels() {
-        return ta(new String[] {"Авто", "PanVK", "PanVK-JM", "Turnip", "Систем.", "Свой .zip"},
-                  new String[] {"Auto", "PanVK", "PanVK-JM", "Turnip", "System", "Custom .zip"});
+        return ta(new String[] {"Авто", "PanVK", "PanVK-JM", "Turnip", "ALT Adreno", "Систем.", "Свой .zip"},
+                  new String[] {"Auto", "PanVK", "PanVK-JM", "Turnip", "ALT Adreno", "System", "Custom .zip"});
     }
     private String[] upscalerLabels() {
         return ta(new String[] {"Выкл", "FSR", "SGSR"},
@@ -477,7 +477,8 @@ public class PcLauncherActivity extends Activity {
         for (int i = 0; i < GPU_KEYS.length; i++) if (GPU_KEYS[i].equals(curMode)) gpuIdx = i;
         drv.addView(rowStacked(this,
             label(t("Выбор драйвера", "Driver Selection"),
-                  t("Авто: PanVK на Mali/Dimensity, Turnip на Adreno", "Auto: PanVK on Mali/Dimensity, Turnip on Adreno")),
+                  t("Авто: PanVK на Mali, Turnip на Adreno · ALT Adreno: Qualcomm 840 (Vulkan 1.4)",
+                    "Auto: PanVK on Mali, Turnip on Adreno · ALT Adreno: Qualcomm 840 (Vulkan 1.4)")),
             segments(this, gpuLabels(), gpuIdx, true, i -> {
                 prefs().edit().putString("gpuMode", GPU_KEYS[i]).apply();
                 refresh();
@@ -688,6 +689,11 @@ public class PcLauncherActivity extends Activity {
         box.addView(text(this,
             t("Установлена: v", "Installed: v") + res.currentVersion + t("   →   Новая: ", "   →   Latest: ") + res.remoteVersion,
             13, AMBER_HOT, true), gap(6));
+
+        box.addView(text(this,
+            t("Если игра у вас уже работает стабильно, обновление не требуется.",
+              "If the game already runs stably on your device, updating is not required."),
+            12.5f, CYAN, false), gap(6));
 
         if (res.changelog != null && !res.changelog.isEmpty()) {
             LinearLayout notesBox = subGlass(this);
@@ -950,8 +956,10 @@ public class PcLauncherActivity extends Activity {
                 + "\n" + mark(hasPerm) + t("Доступ ко всем файлам", "All Files access")
                 + "\n" + mark(new File(lib, "libmepc.so").isFile()) + "libmepc.so (Singularity)"
                 + "\n" + mark(new File(lib, "libdxvk_d3d9.so").isFile()) + "libdxvk_d3d9.so (DXVK D3D9→Vulkan)"
-                + "\n" + mark(GpuDriver.hasBundled(this, "libvulkan_panfrost.so")) + "PanVK 1.4.363 (Mali) · "
-                    + mark(GpuDriver.hasBundled(this, "libvulkan.purple.so")) + "Turnip (Adreno)"
+                + "\n" + mark(GpuDriver.hasBundled(this, "libvulkan_panfrost.so")) + "PanVK 1.4.363 (Mali)"
+                    + (GpuDriver.hasBundled(this, "libvulkan_panvk_bifrost_shim.so") ? " + Bifrost shim" : "") + " · "
+                    + mark(GpuDriver.hasBundled(this, "libvulkan.purple.so")) + "Turnip · "
+                    + mark(GpuDriver.hasBundledAsset(this, GpuDriver.ALT_ADRENO_ASSET)) + "ALT Adreno (840)"
                 + "\n" + mark(exe != null) + "Binaries/Singularity.exe"
                 + "\n" + mark(cooked != null) + "RvGame/CookedPC"
                 + "\n" + mark(movies != null) + t("RvGame/Movies (ролики Bink)", "RvGame/Movies (Bink cutscenes)")

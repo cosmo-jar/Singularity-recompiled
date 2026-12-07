@@ -15,15 +15,20 @@ import org.json.JSONObject;
 /**
  * Vulkan driver manager for Singularity Android:
  * Supports bundled PanVK 1.4.363 (Mali / MediaTek Dimensity), bundled Turnip (Adreno 6xx/7xx),
- * System Vulkan, and user-imported AdrenoTools .zip driver packages.
+ * bundled ALT Adreno (Qualcomm Adreno 840 Vulkan 1.4 package), System Vulkan,
+ * and user-imported AdrenoTools .zip driver packages.
  */
 final class GpuDriver {
     static final String MODE_AUTO = "auto";
     static final String MODE_PANVK = "panvk";
     static final String MODE_PANVK_JM = "panvk_jm";
     static final String MODE_TURNIP = "turnip";
+    static final String MODE_ALT_ADRENO = "alt_adreno";
     static final String MODE_SYSTEM = "system";
     static final String MODE_CUSTOM = "custom";
+    static final String ALT_ADRENO_ASSET = "gpu_drivers/qualcomm_840.zip";
+    private static final String ALT_ADRENO_DIR = "bundled_alt_adreno";
+    private static final String ALT_ADRENO_LIB = "vulkan.adreno.so";
 
     static final class Info {
         final String id, name, library, dir;
@@ -58,6 +63,14 @@ final class GpuDriver {
         return Build.VERSION.SDK_INT >= 30 && new File("/dev/kgsl-3d0").exists() && hasBundled(c, "libvulkan.purple.so");
     }
 
+    static boolean hasBundledAsset(Context c, String assetPath) {
+        try (InputStream ignored = c.getAssets().open(assetPath)) {
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     static String selectedMode(SharedPreferences prefs) {
         return prefs.getString("gpuMode", MODE_AUTO);
     }
@@ -84,6 +97,16 @@ final class GpuDriver {
         if (MODE_TURNIP.equals(mode) && hasBundled(c, "libvulkan.purple.so")) {
             return new Info("turnip", "Mesa Turnip (Adreno)", "libvulkan.purple.so", natDir, false, false);
         }
+        if (MODE_ALT_ADRENO.equals(mode) && hasBundledAsset(c, ALT_ADRENO_ASSET)) {
+            return new Info(
+                MODE_ALT_ADRENO,
+                "ALT Adreno (Qualcomm 840 Vulkan 1.4)",
+                ALT_ADRENO_LIB,
+                new File(root(c), ALT_ADRENO_DIR).getAbsolutePath(),
+                false,
+                false
+            );
+        }
         return new Info("system", L10n.t("Системный Vulkan", "System Vulkan"), null, null, false, false);
     }
 
@@ -91,11 +114,25 @@ final class GpuDriver {
         List<String> out = new ArrayList<>();
         Info info = resolve(c, prefs);
         if (info.library != null && info.dir != null) {
+            if (MODE_ALT_ADRENO.equals(info.id)) {
+                ensureBundledAssetExtracted(c, ALT_ADRENO_ASSET, ALT_ADRENO_DIR, ALT_ADRENO_LIB);
+            }
             String dirSlash = info.dir.endsWith("/") ? info.dir : (info.dir + "/");
+            String natDir = c.getApplicationInfo().nativeLibraryDir;
+            String driverDirSlash = dirSlash;
+            String driverLib = info.library;
             out.add("ME_TURNIP=1");
-            out.add("ME_NATIVE_LIB_DIR=" + c.getApplicationInfo().nativeLibraryDir);
-            out.add("ME_GPU_DRIVER_DIR=" + dirSlash);
-            out.add("ME_GPU_DRIVER_LIB=" + info.library);
+            out.add("ME_NATIVE_LIB_DIR=" + natDir);
+            if (info.isPanvk && hasBundled(c, "libvulkan_panvk_bifrost_shim.so")) {
+                boolean ready = info.dir.equals(natDir) || ensureShimInDir(c, new File(info.dir));
+                if (ready) {
+                    driverLib = "libvulkan_panvk_bifrost_shim.so";
+                    out.add("ME_REAL_GPU_DRIVER_PATH=" + dirSlash + info.library);
+                    out.add("ME_REAL_GPU_DRIVER_LIB=" + info.library);
+                }
+            }
+            out.add("ME_GPU_DRIVER_DIR=" + driverDirSlash);
+            out.add("ME_GPU_DRIVER_LIB=" + driverLib);
             if (info.isPanvk) {
                 boolean isCustom = info.id != null && info.id.startsWith("custom_");
                 if (!isCustom) {
@@ -134,31 +171,85 @@ final class GpuDriver {
         }
     }
 
-    static Info installZip(Context c, SharedPreferences prefs, Uri uri) throws IOException {
-        File staging = new File(root(c), ".import");
+    private static boolean ensureShimInDir(Context c, File targetDir) {
+        File src = new File(c.getApplicationInfo().nativeLibraryDir, "libvulkan_panvk_bifrost_shim.so");
+        if (!src.isFile()) return false;
+        File dst = new File(targetDir, "libvulkan_panvk_bifrost_shim.so");
+        if (dst.isFile() && dst.length() == src.length()) {
+            dst.setReadable(true, false);
+            dst.setExecutable(true, false);
+            return true;
+        }
+        try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            dst.setReadable(true, false);
+            dst.setExecutable(true, false);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static void extractZipEntries(InputStream raw, File staging) throws IOException {
         deleteTree(staging);
         if (!staging.mkdirs()) throw new IOException(L10n.t("Нет доступа к памяти приложения", "Cannot access app storage"));
-        try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
-            if (raw == null) throw new IOException(L10n.t("Файл не открывается", "Unable to open file"));
-            try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw))) {
-                ZipEntry e;
-                long total = 0;
-                while ((e = zip.getNextEntry()) != null) {
-                    if (e.isDirectory()) continue;
-                    String name = new File(e.getName()).getName();
-                    if (name.isEmpty() || name.startsWith(".")) continue;
-                    File out = new File(staging, name);
-                    try (OutputStream o = new FileOutputStream(out)) {
-                        byte[] buf = new byte[1 << 16];
-                        int n;
-                        while ((n = zip.read(buf)) > 0) {
-                            total += n;
-                            if (total > (256L << 20)) throw new IOException(L10n.t("Архив слишком большой", "Archive is too large"));
-                            o.write(buf, 0, n);
-                        }
+        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw))) {
+            ZipEntry e;
+            long total = 0;
+            while ((e = zip.getNextEntry()) != null) {
+                if (e.isDirectory()) continue;
+                String name = new File(e.getName()).getName();
+                if (name.isEmpty() || name.startsWith(".")) continue;
+                File out = new File(staging, name);
+                try (OutputStream o = new FileOutputStream(out)) {
+                    byte[] buf = new byte[1 << 16];
+                    int n;
+                    while ((n = zip.read(buf)) > 0) {
+                        total += n;
+                        if (total > (256L << 20)) throw new IOException(L10n.t("Архив слишком большой", "Archive is too large"));
+                        o.write(buf, 0, n);
                     }
                 }
+                if (name.endsWith(".so")) {
+                    out.setReadable(true, false);
+                    out.setExecutable(true, false);
+                }
             }
+        }
+    }
+
+    private static void ensureBundledAssetExtracted(Context c, String assetPath, String folderName, String requiredLib) {
+        File dir = new File(root(c), folderName);
+        String verStamp = UpdateChecker.currentVersion(c);
+        File stamp = new File(dir, ".stamp");
+        File lib = new File(dir, requiredLib);
+        try {
+            if (lib.isFile() && stamp.isFile() && verStamp.equals(read(stamp).trim())) {
+                return;
+            }
+        } catch (IOException ignored) {}
+        File staging = new File(root(c), "." + folderName + ".tmp");
+        try (InputStream raw = c.getAssets().open(assetPath)) {
+            extractZipEntries(raw, staging);
+            try (FileOutputStream fs = new FileOutputStream(new File(staging, ".stamp"))) {
+                fs.write(verStamp.getBytes("UTF-8"));
+            }
+            deleteTree(dir);
+            if (!staging.renameTo(dir)) {
+                deleteTree(staging);
+            }
+        } catch (IOException ignored) {
+            deleteTree(staging);
+        }
+    }
+
+    static Info installZip(Context c, SharedPreferences prefs, Uri uri) throws IOException {
+        File staging = new File(root(c), ".import");
+        try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
+            if (raw == null) throw new IOException(L10n.t("Файл не открывается", "Unable to open file"));
+            extractZipEntries(raw, staging);
         }
         File metaFile = new File(staging, "meta.json");
         if (!metaFile.isFile()) throw new IOException(L10n.t("В архиве нет meta.json (нужен пакет AdrenoTools)", "Archive is missing meta.json (AdrenoTools zip required)"));

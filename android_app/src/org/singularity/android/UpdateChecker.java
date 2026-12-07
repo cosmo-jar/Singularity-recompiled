@@ -54,7 +54,7 @@ final class UpdateChecker {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "0.2.15";
+        return "0.2.16";
     }
 
     static Result checkNow(Context ctx) {

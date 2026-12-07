@@ -29,13 +29,15 @@ NFSHPR_BASE_APK = NFSHPR / "apks" / "NeedForSpeedHotPursuitRemastered_racing_hud
 EXTRA_LIBS = NFSHPR / "launcher" / "extra_libs"
 LIBMEPC = PROJ / "work" / "pc-recomp" / "bin-android" / "libmepc.so"
 PCDEPS = PROJ / "work" / "pc-deps"
+QUALCOMM_840_ZIP = PROJ / "work" / "Qualcomm_840_adpkg.zip"
 
 BUILD_DIR = ROOT / "build"
 CLASSES_DIR = BUILD_DIR / "classes"
 DEX_DIR = BUILD_DIR / "dex"
 JNI_SO = BUILD_DIR / "libmepcjni.so"
+SHIM_SO = BUILD_DIR / "libvulkan_panvk_bifrost_shim.so"
 KEY_JSON = PROJ / "singularity-signing-key.json"
-OUT_APK = PROJ / "Singularity_v0.2.15.apk"
+OUT_APK = PROJ / "Singularity_v0.2.16.apk"
 RES_ICONS = ROOT / "res_icons"
 ICON_ID = 0x7f010000
 
@@ -58,8 +60,8 @@ bld.ATTR_IDS.update({
 
 MANIFEST = ("manifest", [
     (False, "package", PKG),
-    (True, "versionCode", 125),
-    (True, "versionName", "0.2.15"),
+    (True, "versionCode", 126),
+    (True, "versionName", "0.2.16"),
 ], [
     ("uses-sdk", [(True, "minSdkVersion", 26), (True, "targetSdkVersion", 34)], []),
     ("uses-permission", [(True, "name", "android.permission.INTERNET")], []),
@@ -136,7 +138,16 @@ def compile_java_and_jni():
         str(ROOT / "native" / "pc_jni.c"),
         "-o", str(JNI_SO), "-llog", "-landroid"
     ], check=True)
-    print("Java + DEX + JNI OK!")
+    print("Compiling libvulkan_panvk_bifrost_shim.so...")
+    subprocess.run([
+        str(CLANG), "--target=aarch64-linux-android26", "-shared", "-fPIC", "-O2",
+        "-Wall", "-Wextra", "-Werror", "-std=c11",
+        "-Wl,-z,max-page-size=16384",
+        "-Wl,-soname,libvulkan_panvk_bifrost_shim.so",
+        str(ROOT / "native" / "panvk_bifrost_shim.c"),
+        "-o", str(SHIM_SO), "-llog", "-ldl"
+    ], check=True)
+    print("Java + DEX + JNI + Shim OK!")
 
 
 def build_apk():
@@ -150,6 +161,7 @@ def build_apk():
         ("classes.dex", (DEX_DIR / "classes.dex").read_bytes(), 4),
         ("lib/arm64-v8a/libmepcjni.so", JNI_SO.read_bytes(), 16384),
         ("lib/arm64-v8a/libmepc.so", LIBMEPC.read_bytes(), 16384),
+        ("lib/arm64-v8a/libvulkan_panvk_bifrost_shim.so", SHIM_SO.read_bytes(), 16384),
     ]
 
     # Embed Singularity launcher icon (from 2.ico) + resources.arsc
@@ -208,6 +220,11 @@ def build_apk():
     for name, path in dep_files:
         entries.append((f"assets/pcdeps/{name}", path.read_bytes(), 4))
         print(f"Bundled runtime DLL: assets/pcdeps/{name} ({path.stat().st_size} bytes)")
+
+    if QUALCOMM_840_ZIP.is_file():
+        q840 = QUALCOMM_840_ZIP.read_bytes()
+        entries.append(("assets/gpu_drivers/qualcomm_840.zip", q840, 4))
+        print(f"Bundled ALT Adreno driver: assets/gpu_drivers/qualcomm_840.zip ({len(q840)} bytes)")
 
     z, cd, eocd = bld.build_zip(entries)
     if KEY_JSON.is_file():
