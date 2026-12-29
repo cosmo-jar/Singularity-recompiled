@@ -66,11 +66,11 @@
 ### Статус тестирования
 
 - **ARM Mali (MediaTek):** протестировано на **MediaTek Dimensity 8350 / 8350 Ultra (Mali-G615 MC6)** (стабильные 60 FPS на пресете `Макс. FPS`) и **MediaTek Helio G100** (~30 FPS). Базовая сборка `libmepc.so` под ARMv8.0-A и встроенный PanVK Bifrost-шим поддерживают как процессоры ARMv8.2-A / старые ARM64, так и GPU линейки Bifrost (`Mali-G76` и др.).
-- **Qualcomm Snapdragon (Adreno):** протестировано на **Snapdragon 8 Gen 2**, **Snapdragon 7 Gen 3** (через встроенный **ALT Adreno** / [K11MCH1/AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers/releases)) и **Snapdragon 8 Elite**. В APK встроены **Turnip** и **ALT Adreno (Qualcomm 840 Vulkan 1.4)**, а также поддерживается импорт кастомных `.zip` AdrenoTools в меню **Настройки -> Выбор драйвера -> Импорт .zip**. Отзывы и логи от владельцев устройств на Snapdragon приветствуются в [Issues](https://github.com/cosmo-jar/Singularity-recompiled/issues).
+- **Qualcomm Snapdragon (Adreno):** протестировано на **Snapdragon 8 Gen 2**, **Snapdragon 7 Gen 3** (через встроенный **ALT Adreno** / [K11MCH1/AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers/releases)) и **Snapdragon 8 Elite**. В APK встроены **Turnip** и **ALT Adreno (Qualcomm 840 Vulkan 1.4)**, а также поддерживается импорт кастомных `.zip` AdrenoTools в меню **Настройки -> Драйвер графики (Vulkan) -> Импорт .zip…**. Отзывы и логи от владельцев устройств на Snapdragon приветствуются в [Issues](https://github.com/cosmo-jar/Singularity-recompiled/issues).
 
 ### Рекомендуемые драйверы Vulkan для Mali
 
-Если игра не запускается или отображается с артефактами на встроенных драйверах **PanVK** / **PanVK-JM** / **Системный Vulkan**, попробуйте скачать один из следующих пакетов AdrenoTools и импортировать его через **Настройки -> Драйвер Vulkan -> Импорт .zip**:
+Если игра не запускается или отображается с артефактами на встроенных драйверах **PanVK** / **PanVK-JM** / **Системный Vulkan**, попробуйте скачать один из следующих пакетов AdrenoTools и импортировать его через **Настройки -> Драйвер графики (Vulkan) -> Импорт .zip…**:
 
 | Архив драйвера | Страница релизов на GitHub |
 | :--- | :--- |
@@ -80,12 +80,14 @@
 
 ### Альтернативные драйверы Vulkan для Qualcomm Snapdragon (Adreno)
 
-Если игра не запускается на встроенных **Turnip**, **ALT Adreno** или **Системный**, попробуйте скачать один из пакетов AdrenoTools и импортировать через **Настройки -> Выбор драйвера -> Импорт .zip**:
+Если игра не запускается на встроенных **Turnip**, **ALT Adreno** или **Системный**, попробуйте скачать один из пакетов AdrenoTools и импортировать через **Настройки -> Драйвер графики (Vulkan) -> Импорт .zip…**:
 
 - **[Папка с драйверами на Google Drive](https://drive.google.com/drive/folders/1qoyO58K1jvHeMu-GFUZJQSpywPmN6G1_?usp=sharing)**:
   - `Turnip_Gen8_V37.zip` *(Vulkan 1.4.359)*, `Turnip-A81X-V1U-PR2.zip` *(A810/A812, Vulkan 1.4.363)*, `AXXX-Y3.2.zip` *(A8XX, Vulkan 1.4.335)* — для процессоров **Snapdragon 8 Elite (Adreno 8xx)**.
   - `Turnip_v27.0.0-R3.zip` *(Mesa 27.0.0, Vulkan 1.4.368)* — свежий универсальный Turnip для **Adreno 6xx / 7xx / 8xx**.
 - Другие релизы: [K11MCH1/AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers/releases)
+
+Если вы скачали драйвер K11MCH1 через [Driver Driver](https://github.com/chosen-man/driver-driver/blob/main/docs/start/ru.md), откройте **Загрузки → Driver Driver → K11MCH1** или подпапку **K11MCH1** в выбранной вами папке. Выберите ZIP-файл, не распаковывая его. После успешного импорта автоматически включится режим **Свой .zip**.
 
 ---
 
